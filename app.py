@@ -74,55 +74,68 @@ fid = st.session_state.form_id  # 입력폼 세대 번호 (등록 완료 시 1�
 def verify_and_add_dialog(record_data):
     st.caption("입력하신 거래 내역과 세액이 정확한지 확인 후 하단 전표 추가 버튼을 눌러주세요.")
     
-    # 거래 정보 요약 카드
-    biz_html = f"<div style='margin: 4px 0; color: #334155;'>🏢 <b>사업자등록번호:</b> <span style='font-family: monospace; font-weight: 700; color: #1E3A8A;'>{record_data['사업자등록번호']}</span></div>" if record_data.get('사업자등록번호') and record_data['사업자등록번호'] != "-" else ""
-    
-    summary_card_html = f"""<div style="background-color: #F8FAFC; padding: 14px 18px; border-radius: 8px; border-left: 5px solid #2563EB; margin-bottom: 15px; border: 1px solid #E2E8F0;">
-<div style="margin: 4px 0; color: #334155;">📅 <b>발생일자:</b> {record_data['발생일자']} ({record_data['거래유형']})</div>
-<div style="margin: 4px 0; color: #334155;">📍 <b>결제처/거래처(어디서):</b> <b style="color: #0F172A; font-size: 1.05rem;">{record_data['결제처/거래처(어디서)']}</b></div>
-{biz_html}
-<div style="margin: 4px 0; color: #334155;">👥 <b>대상(누가/누구와/위해):</b> {record_data['대상_동반자(누가/누구와/위해)']}</div>
-<div style="margin: 4px 0; color: #334155;">📝 <b>거래항목(무엇을):</b> <b style="color: #1E3A8A;">{record_data['거래항목(무엇을)']}</b></div>
-<div style="margin: 4px 0; color: #334155;">💡 <b>목적/사유(왜):</b> {record_data['목적_사유(왜)']}</div>
-<div style="margin: 4px 0; color: #334155;">🧾 <b>증빙종류(수령/발행):</b> <span style="color: #2563EB; font-weight: bold;">{record_data['증빙종류(수령/발행)']}</span></div>
-</div>"""
-    st.markdown(summary_card_html, unsafe_allow_html=True)
-    
-    # 금액 상세 내역 (천단위 구분기호 적용)
     supply_val = record_data['금액_공급가(원)']
     vat_val = record_data['금액_부가세(원)']
     total_val = record_data['총금액(원)']
     evidence = record_data['증빙종류(수령/발행)']
     
-    st.markdown("#### 💰 금액 및 세액 검증")
-    
+    # 1. 세금계산서 전용 양식 (국세청 표준 적색 테두리 양식)
     if evidence == "세금계산서":
+        is_sales = any(term in record_data['거래유형'] for term in ["수입", "판매"])
+        receipt_claim = "청구" if ("미지급" in record_data['거래유형'] or "외상" in record_data['거래유형']) else "영수"
+        copy_type = "공급자 보관용 (매출)" if is_sales else "공급받는자 보관용 (매입)"
+        
         expected_vat = int(supply_val * 0.1)
         is_exact_10 = (vat_val == expected_vat) or (vat_val == round(supply_val * 0.1))
-        
         badge_bg = "#DCFCE7" if is_exact_10 else "#FEF3C7"
         badge_fg = "#166534" if is_exact_10 else "#92400E"
-        badge_text = "정상 (10%)" if is_exact_10 else f"단수차이 ({vat_val - expected_vat:+,}원)"
+        badge_text = "10% 정상" if is_exact_10 else f"단수차이 ({vat_val - expected_vat:+,}원)"
         
-        # 글자 잘림 없는 반응형 영수증 카드 디자인
-        tax_card_html = f"""<div style="background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin: 10px 0;">
-<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed #E2E8F0;">
-    <span style="color: #64748B; font-size: 1rem; font-weight: 500;">공급가액</span>
-    <span style="font-weight: 700; font-size: 1.2rem; color: #1E293B;">{supply_val:,} 원</span>
+        tax_invoice_html = f"""<div style="background-color: #FFFDFD; border: 2px solid #DC2626; border-radius: 8px; padding: 18px; margin: 10px 0; font-family: 'Pretendard', sans-serif;">
+<div style="text-align: center; border-bottom: 2px solid #DC2626; padding-bottom: 10px; margin-bottom: 14px;">
+    <span style="font-size: 1.35rem; font-weight: 800; color: #DC2626; letter-spacing: 4px;">[ 전 자 세 금 계 산 서 ]</span>
+    <div style="font-size: 0.85rem; color: #64748B; margin-top: 4px;">({copy_type})</div>
 </div>
-<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed #E2E8F0;">
-    <span style="color: #64748B; font-size: 1rem; font-weight: 500;">부가가치세</span>
+
+<table style="width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 0.92rem; border: 1px solid #FCA5A5;">
+    <tr style="background-color: #FEF2F2; text-align: center;">
+        <th style="border: 1px solid #FCA5A5; padding: 8px; width: 28%; color: #991B1B;">작성일자</th>
+        <th style="border: 1px solid #FCA5A5; padding: 8px; width: 42%; color: #991B1B;">공급가액</th>
+        <th style="border: 1px solid #FCA5A5; padding: 8px; width: 30%; color: #991B1B;">세액</th>
+    </tr>
+    <tr style="text-align: center; background-color: #FFFFFF; font-weight: bold;">
+        <td style="border: 1px solid #FCA5A5; padding: 10px; color: #1E293B;">{record_data['발생일자']}</td>
+        <td style="border: 1px solid #FCA5A5; padding: 10px; font-size: 1.15rem; color: #1E293B; text-align: right;">{supply_val:,} 원</td>
+        <td style="border: 1px solid #FCA5A5; padding: 10px; font-size: 1.15rem; color: #DC2626; text-align: right;">
+            <span style="font-size: 0.76rem; background-color: {badge_bg}; color: {badge_fg}; padding: 2px 5px; border-radius: 4px; vertical-align: middle; margin-right: 3px;">{badge_text}</span>
+            {vat_val:,} 원
+        </td>
+    </tr>
+</table>
+
+<div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; font-size: 0.92rem;">
+    <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+        <span style="color: #64748B;">🏢 <b>거래처:</b> <b style="color: #0F172A; font-size: 1rem;">{record_data['결제처/거래처(어디서)']}</b></span>
+        <span style="color: #64748B;">등록번호: <b style="font-family: monospace; color: #1E3A8A; font-size: 1rem;">{record_data['사업자등록번호']}</b></span>
+    </div>
+    <div style="display: flex; justify-content: space-between; color: #334155; padding-top: 6px; border-top: 1px dashed #E2E8F0;">
+        <span>📝 <b>거래항목:</b> {record_data['거래항목(무엇을)']}</span>
+        <span>💡 <b>사유:</b> {record_data['목적_사유(왜)']}</span>
+    </div>
+    <div style="color: #64748B; font-size: 0.85rem; margin-top: 4px;">👥 <b>대상:</b> {record_data['대상_동반자(누가/누구와/위해)']}</div>
+</div>
+
+<div style="display: flex; justify-content: space-between; align-items: center; background-color: #FEF2F2; border: 1px solid #FCA5A5; border-radius: 6px; padding: 12px 16px;">
     <div>
-        <span style="font-size: 0.82rem; background-color: {badge_bg}; color: {badge_fg}; padding: 3px 7px; border-radius: 4px; margin-right: 6px; font-weight: 700;">{badge_text}</span>
-        <span style="font-weight: 700; font-size: 1.2rem; color: #2563EB;">{vat_val:,} 원</span>
+        <span style="font-weight: 700; color: #991B1B; font-size: 1.05rem;">총 합계금액: </span>
+        <span style="font-weight: 800; font-size: 1.35rem; color: #DC2626;">{total_val:,} 원</span>
+    </div>
+    <div style="font-weight: 700; color: #991B1B; font-size: 0.95rem; border: 1px solid #DC2626; padding: 4px 10px; border-radius: 4px; background: #FFFFFF;">
+        이 금액을 [ {receipt_claim} ] 함
     </div>
 </div>
-<div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0 4px 0; margin-top: 4px;">
-    <span style="font-weight: 700; color: #0F172A; font-size: 1.1rem;">총 합계금액</span>
-    <span style="font-weight: 800; font-size: 1.35rem; color: #1E3A8A;">{total_val:,} 원</span>
-</div>
 </div>"""
-        st.markdown(tax_card_html, unsafe_allow_html=True)
+        st.markdown(tax_invoice_html, unsafe_allow_html=True)
         
         if is_exact_10:
             st.success(f"✅ **[부가가치세 10% 정상]** 공급가액의 10%({expected_vat:,}원)와 정확히 일치합니다.")
@@ -133,7 +146,69 @@ def verify_and_add_dialog(record_data):
                 f"- 세액 차이: **{vat_val - expected_vat:+,}원**\n\n"
                 f"세금계산서 실물과 맞다면 하단 버튼을 눌러 그대로 전표를 발행하세요."
             )
+            
+    # 2. 계산서 전용 양식 (국세청 표준 면세계산서 청록색 테두리 양식)
+    elif evidence == "계산서":
+        is_sales = any(term in record_data['거래유형'] for term in ["수입", "판매"])
+        receipt_claim = "청구" if ("미지급" in record_data['거래유형'] or "외상" in record_data['거래유형']) else "영수"
+        copy_type = "공급자 보관용 (면세매출)" if is_sales else "공급받는자 보관용 (면세매입)"
+        
+        invoice_html = f"""<div style="background-color: #F0FDF4; border: 2px solid #0D9488; border-radius: 8px; padding: 18px; margin: 10px 0; font-family: 'Pretendard', sans-serif;">
+<div style="text-align: center; border-bottom: 2px solid #0D9488; padding-bottom: 10px; margin-bottom: 14px;">
+    <span style="font-size: 1.35rem; font-weight: 800; color: #0D9488; letter-spacing: 4px;">[ 전 자 계 산 서 ]</span>
+    <div style="font-size: 0.85rem; color: #0F766E; margin-top: 4px;">({copy_type} - 부가가치세 면세)</div>
+</div>
+
+<table style="width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 0.92rem; border: 1px solid #99F6E4;">
+    <tr style="background-color: #CCFBF1; text-align: center;">
+        <th style="border: 1px solid #99F6E4; padding: 8px; width: 28%; color: #115E59;">작성일자</th>
+        <th style="border: 1px solid #99F6E4; padding: 8px; width: 42%; color: #115E59;">공급가액</th>
+        <th style="border: 1px solid #99F6E4; padding: 8px; width: 30%; color: #115E59;">세액 (면세)</th>
+    </tr>
+    <tr style="text-align: center; background-color: #FFFFFF; font-weight: bold;">
+        <td style="border: 1px solid #99F6E4; padding: 10px; color: #1E293B;">{record_data['발생일자']}</td>
+        <td style="border: 1px solid #99F6E4; padding: 10px; font-size: 1.15rem; color: #0F766E; text-align: right;">{supply_val:,} 원</td>
+        <td style="border: 1px solid #99F6E4; padding: 10px; font-size: 1rem; color: #64748B; text-align: center;">면세 (0원)</td>
+    </tr>
+</table>
+
+<div style="background-color: #FFFFFF; border: 1px solid #99F6E4; border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; font-size: 0.92rem;">
+    <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+        <span style="color: #64748B;">🏢 <b>거래처:</b> <b style="color: #0F172A; font-size: 1rem;">{record_data['결제처/거래처(어디서)']}</b></span>
+        <span style="color: #64748B;">등록번호: <b style="font-family: monospace; color: #0D9488; font-size: 1rem;">{record_data['사업자등록번호']}</b></span>
+    </div>
+    <div style="display: flex; justify-content: space-between; color: #334155; padding-top: 6px; border-top: 1px dashed #CCFBF1;">
+        <span>📝 <b>거래항목:</b> {record_data['거래항목(무엇을)']}</span>
+        <span>💡 <b>사유:</b> {record_data['목적_사유(왜)']}</span>
+    </div>
+    <div style="color: #64748B; font-size: 0.85rem; margin-top: 4px;">👥 <b>대상:</b> {record_data['대상_동반자(누가/누구와/위해)']}</div>
+</div>
+
+<div style="display: flex; justify-content: space-between; align-items: center; background-color: #CCFBF1; border: 1px solid #99F6E4; border-radius: 6px; padding: 12px 16px;">
+    <div>
+        <span style="font-weight: 700; color: #115E59; font-size: 1.05rem;">총 청구/결제금액: </span>
+        <span style="font-weight: 800; font-size: 1.35rem; color: #0D9488;">{total_val:,} 원</span>
+    </div>
+    <div style="font-weight: 700; color: #115E59; font-size: 0.95rem; border: 1px solid #0D9488; padding: 4px 10px; border-radius: 4px; background: #FFFFFF;">
+        이 금액을 [ {receipt_claim} ] 함
+    </div>
+</div>
+</div>"""
+        st.markdown(invoice_html, unsafe_allow_html=True)
+        st.info("🌿 **계산서(면세)** 증빙으로 부가가치세 없이 전액 공급가액으로 장부에 반영됩니다.")
+
+    # 3. 기타 일반 영수증 양식 (신용카드, 현금영수증, 간이영수증 등)
     else:
+        summary_card_html = f"""<div style="background-color: #F8FAFC; padding: 14px 18px; border-radius: 8px; border-left: 5px solid #2563EB; margin-bottom: 12px; border: 1px solid #E2E8F0;">
+<div style="margin: 4px 0; color: #334155;">📅 <b>발생일자:</b> {record_data['발생일자']} ({record_data['거래유형']})</div>
+<div style="margin: 4px 0; color: #334155;">📍 <b>결제처/거래처(어디서):</b> <b style="color: #0F172A; font-size: 1.05rem;">{record_data['결제처/거래처(어디서)']}</b></div>
+<div style="margin: 4px 0; color: #334155;">👥 <b>대상(누가/누구와/위해):</b> {record_data['대상_동반자(누가/누구와/위해)']}</div>
+<div style="margin: 4px 0; color: #334155;">📝 <b>거래항목(무엇을):</b> <b style="color: #1E3A8A;">{record_data['거래항목(무엇을)']}</b></div>
+<div style="margin: 4px 0; color: #334155;">💡 <b>목적/사유(왜):</b> {record_data['목적_사유(왜)']}</div>
+<div style="margin: 4px 0; color: #334155;">🧾 <b>증빙종류:</b> <span style="color: #2563EB; font-weight: bold;">{record_data['증빙종류(수령/발행)']}</span></div>
+</div>"""
+        st.markdown(summary_card_html, unsafe_allow_html=True)
+        
         other_card_html = f"""<div style="background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin: 10px 0;">
 <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0;">
     <span style="font-weight: 700; color: #0F172A; font-size: 1.1rem;">총 결제금액</span>
@@ -305,6 +380,9 @@ st.subheader("📋 입력된 데이터 목록 및 내보내기")
 if st.session_state.records:
     df = pd.DataFrame(st.session_state.records)
     
+    # 1부터 시작하는 '일련번호' 컬럼을 데이터프레임 맨 앞에 추가
+    df.insert(0, "일련번호", range(1, len(df) + 1))
+    
     # 누적 통계 요약 카드 (천단위 구분기호 적용)
     total_sum = df["총금액(원)"].sum()
     total_supply = df["금액_공급가(원)"].sum()
@@ -317,15 +395,17 @@ if st.session_state.records:
     m_col3.metric("누적 부가가치세", f"{total_vat:,} 원")
     m_col4.metric("총 누적 금액", f"{total_sum:,} 원")
     
-    # 표 내 모든 금액 컬럼에 천단위 구분기호(콤마) 서식 적용
+    # 표 내 모든 금액 컬럼에 천단위 구분기호(콤마) 서식 적용 & 기본 0-based 인덱스 숨기기
     st.dataframe(
         df,
         column_config={
+            "일련번호": st.column_config.NumberColumn("일련번호", format="%d"),
             "발생일자": st.column_config.DateColumn("발생일자", format="YYYY-MM-DD"),
             "금액_공급가(원)": st.column_config.NumberColumn("공급가액(원)", format="%,d 원"),
             "금액_부가세(원)": st.column_config.NumberColumn("부가가치세(원)", format="%,d 원"),
             "총금액(원)": st.column_config.NumberColumn("총금액(원)", format="%,d 원"),
         },
+        hide_index=True,
         use_container_width=True
     )
     
