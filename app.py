@@ -14,7 +14,7 @@ def format_biz_no(biz_str):
 
 # 페이지 기본 설정
 st.set_page_config(
-    page_title="간편 장부 입력기",
+    page_title="회계자료 입력기",
     page_icon="📒",
     layout="wide"
 )
@@ -232,8 +232,8 @@ def verify_and_add_dialog(record_data):
         if st.button("✏️ 수정하기 (닫기)", use_container_width=True):
             st.rerun()
 
-st.title("📒 간편 장부 입력기")
-st.caption("육하원칙(언제·돈의 흐름·증빙·어디서·무엇을·왜·누구와·얼마에)에 맞게 입력하면 회계사무소용 데이터로 자동 변환됩니다.")
+st.title("📒 회계자료 입력기")
+st.caption("질문(언제·돈의 흐름·증빙·어디서·무엇을·왜·누구와·얼마에)에 맞게 입력하면 회계사무소용 데이터로 자동 변환됩니다.")
 
 # 4. 육하원칙 UI 구성 (상단 기본 정보)
 col_head1, col_head2 = st.columns([4, 1])
@@ -420,7 +420,7 @@ if st.session_state.records:
         st.download_button(
             label="📥 회계사무소 전송용 CSV 다운로드",
             data=csv_cp949_bytes,
-            file_name=f"간편장부_{today_str}.csv",
+            file_name=f"회계자료_{today_str}.csv",
             mime="text/csv",
             type="primary",
             use_container_width=True
