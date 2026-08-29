@@ -1,8 +1,16 @@
 import streamlit as st
 import pandas as pd
-import sqlite3
 from datetime import datetime
-import io
+import re
+
+# 사업자등록번호 자동 포맷팅 헬퍼 함수
+def format_biz_no(biz_str):
+    if not biz_str:
+        return "-"
+    digits = re.sub(r'[^0-9]', '', str(biz_str))
+    if len(digits) == 10:
+        return f"{digits[:3]}-{digits[3:5]}-{digits[5:]}"
+    return biz_str.strip() if biz_str.strip() else "-"
 
 # 페이지 기본 설정
 st.set_page_config(
@@ -10,100 +18,6 @@ st.set_page_config(
     page_icon="📒",
     layout="wide"
 )
-
-# 0. SQLite 데이터베이스 설정 및 헬퍼 함수
-DB_PATH = "ledger.db"
-
-def get_db_connection():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-def init_db():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS records (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT,
-            transaction_type TEXT,
-            place TEXT,
-            target TEXT,
-            reason TEXT,
-            detail TEXT,
-            evidence TEXT,
-            supply_amount INTEGER,
-            vat_amount INTEGER,
-            total_amount INTEGER,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-    conn.commit()
-    conn.close()
-
-def load_records_df():
-    init_db()
-    conn = get_db_connection()
-    query = """
-        SELECT 
-            id AS "번호",
-            date AS "발생일자",
-            transaction_type AS "거래유형",
-            place AS "결제처(어디서)",
-            target AS "대상_동반자(누구와)",
-            reason AS "목적_분류(왜)",
-            detail AS "적요_상세(무엇을)",
-            evidence AS "증빙종류(어떻게)",
-            supply_amount AS "금액_공급가(원)",
-            vat_amount AS "금액_부가세(원)",
-            total_amount AS "총금액(원)",
-            created_at AS "등록일시"
-        FROM records
-        ORDER BY date DESC, id DESC
-    """
-    df = pd.read_sql_query(query, conn)
-    conn.close()
-    return df
-
-def insert_record(data):
-    init_db()
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO records (
-            date, transaction_type, place, target, reason, detail, evidence, supply_amount, vat_amount, total_amount
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        data['발생일자'],
-        data['거래유형'],
-        data['결제처(어디서)'],
-        data['대상_동반자(누구와)'],
-        data['목적_분류(왜)'],
-        data['적요_상세(무엇을)'],
-        data['증빙종류(어떻게)'],
-        int(data['금액_공급가(원)']),
-        int(data['금액_부가세(원)']),
-        int(data['총금액(원)'])
-    ))
-    conn.commit()
-    conn.close()
-
-def delete_record_by_id(record_id):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM records WHERE id = ?", (record_id,))
-    conn.commit()
-    conn.close()
-
-def clear_all_records_db():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM records")
-    conn.commit()
-    conn.close()
-
-# DB 초기화 실행
-init_db()
 
 # 1. 커스텀 CSS: 숫자 우측 정렬(회계 서식) 및 강조 버튼 스타일
 st.markdown("""
@@ -147,10 +61,13 @@ div[data-testid="stDialog"] button[kind="primary"]:hover {
 """, unsafe_allow_html=True)
 
 # 2. 세션 상태 초기화
+if 'records' not in st.session_state:
+    st.session_state.records = []
+
 if 'form_id' not in st.session_state:
     st.session_state.form_id = 0
 
-fid = st.session_state.form_id
+fid = st.session_state.form_id  # 입력폼 세대 번호 (등록 완료 시 1씩 증가하여 입력폼 자동 초기화)
 
 # 3. 전표 최종 확인 및 검증 모달 다이얼로그
 @st.dialog("📋 전표 검증 및 장부 추가 확인", width="medium")
@@ -158,21 +75,24 @@ def verify_and_add_dialog(record_data):
     st.caption("입력하신 거래 내역과 세액이 정확한지 확인 후 하단 전표 추가 버튼을 눌러주세요.")
     
     # 거래 정보 요약 카드
-    st.markdown(f"""
-    <div style="background-color: #F8FAFC; padding: 14px 18px; border-radius: 8px; border-left: 5px solid #2563EB; margin-bottom: 15px; border: 1px solid #E2E8F0;">
-        <p style="margin: 4px 0; color: #334155;">📅 <b>발생일자:</b> {record_data['발생일자']} ({record_data['거래유형']})</p>
-        <p style="margin: 4px 0; color: #334155;">📍 <b>결제처(어디서):</b> <b style="color: #0F172A; font-size: 1.05rem;">{record_data['결제처(어디서)']}</b></p>
-        <p style="margin: 4px 0; color: #334155;">👥 <b>동반자/대상(누구와):</b> {record_data['대상_동반자(누구와)']}</p>
-        <p style="margin: 4px 0; color: #334155;">💡 <b>목적 / 적요:</b> {record_data['목적_분류(왜)']} / {record_data['적요_상세(무엇을)'] if record_data['적요_상세(무엇을)'] else '-'}</p>
-        <p style="margin: 4px 0; color: #334155;">🧾 <b>증빙종류:</b> <span style="color: #2563EB; font-weight: bold;">{record_data['증빙종류(어떻게)']}</span></p>
-    </div>
-    """, unsafe_allow_html=True)
+    biz_html = f"<div style='margin: 4px 0; color: #334155;'>🏢 <b>사업자등록번호:</b> <span style='font-family: monospace; font-weight: 700; color: #1E3A8A;'>{record_data['사업자등록번호']}</span></div>" if record_data.get('사업자등록번호') and record_data['사업자등록번호'] != "-" else ""
+    
+    summary_card_html = f"""<div style="background-color: #F8FAFC; padding: 14px 18px; border-radius: 8px; border-left: 5px solid #2563EB; margin-bottom: 15px; border: 1px solid #E2E8F0;">
+<div style="margin: 4px 0; color: #334155;">📅 <b>발생일자:</b> {record_data['발생일자']} ({record_data['거래유형']})</div>
+<div style="margin: 4px 0; color: #334155;">📍 <b>결제처/거래처(어디서):</b> <b style="color: #0F172A; font-size: 1.05rem;">{record_data['결제처/거래처(어디서)']}</b></div>
+{biz_html}
+<div style="margin: 4px 0; color: #334155;">👥 <b>대상(누가/누구와/위해):</b> {record_data['대상_동반자(누가/누구와/위해)']}</div>
+<div style="margin: 4px 0; color: #334155;">📝 <b>거래항목(무엇을):</b> <b style="color: #1E3A8A;">{record_data['거래항목(무엇을)']}</b></div>
+<div style="margin: 4px 0; color: #334155;">💡 <b>목적/사유(왜):</b> {record_data['목적_사유(왜)']}</div>
+<div style="margin: 4px 0; color: #334155;">🧾 <b>증빙종류(수령/발행):</b> <span style="color: #2563EB; font-weight: bold;">{record_data['증빙종류(수령/발행)']}</span></div>
+</div>"""
+    st.markdown(summary_card_html, unsafe_allow_html=True)
     
     # 금액 상세 내역 (천단위 구분기호 적용)
     supply_val = record_data['금액_공급가(원)']
     vat_val = record_data['금액_부가세(원)']
     total_val = record_data['총금액(원)']
-    evidence = record_data['증빙종류(어떻게)']
+    evidence = record_data['증빙종류(수령/발행)']
     
     st.markdown("#### 💰 금액 및 세액 검증")
     
@@ -184,25 +104,25 @@ def verify_and_add_dialog(record_data):
         badge_fg = "#166534" if is_exact_10 else "#92400E"
         badge_text = "정상 (10%)" if is_exact_10 else f"단수차이 ({vat_val - expected_vat:+,}원)"
         
-        st.markdown(f"""
-        <div style="background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin: 10px 0;">
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed #E2E8F0;">
-                <span style="color: #64748B; font-size: 1rem; font-weight: 500;">공급가액</span>
-                <span style="font-weight: 700; font-size: 1.2rem; color: #1E293B;">{supply_val:,} 원</span>
-            </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed #E2E8F0;">
-                <span style="color: #64748B; font-size: 1rem; font-weight: 500;">부가가치세</span>
-                <div>
-                    <span style="font-size: 0.82rem; background-color: {badge_bg}; color: {badge_fg}; padding: 3px 7px; border-radius: 4px; margin-right: 6px; font-weight: 700;">{badge_text}</span>
-                    <span style="font-weight: 700; font-size: 1.2rem; color: #2563EB;">{vat_val:,} 원</span>
-                </div>
-            </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0 4px 0; margin-top: 4px;">
-                <span style="font-weight: 700; color: #0F172A; font-size: 1.1rem;">총 합계금액</span>
-                <span style="font-weight: 800; font-size: 1.35rem; color: #1E3A8A;">{total_val:,} 원</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        # 글자 잘림 없는 반응형 영수증 카드 디자인
+        tax_card_html = f"""<div style="background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin: 10px 0;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed #E2E8F0;">
+    <span style="color: #64748B; font-size: 1rem; font-weight: 500;">공급가액</span>
+    <span style="font-weight: 700; font-size: 1.2rem; color: #1E293B;">{supply_val:,} 원</span>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed #E2E8F0;">
+    <span style="color: #64748B; font-size: 1rem; font-weight: 500;">부가가치세</span>
+    <div>
+        <span style="font-size: 0.82rem; background-color: {badge_bg}; color: {badge_fg}; padding: 3px 7px; border-radius: 4px; margin-right: 6px; font-weight: 700;">{badge_text}</span>
+        <span style="font-weight: 700; font-size: 1.2rem; color: #2563EB;">{vat_val:,} 원</span>
+    </div>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0 4px 0; margin-top: 4px;">
+    <span style="font-weight: 700; color: #0F172A; font-size: 1.1rem;">총 합계금액</span>
+    <span style="font-weight: 800; font-size: 1.35rem; color: #1E3A8A;">{total_val:,} 원</span>
+</div>
+</div>"""
+        st.markdown(tax_card_html, unsafe_allow_html=True)
         
         if is_exact_10:
             st.success(f"✅ **[부가가치세 10% 정상]** 공급가액의 10%({expected_vat:,}원)와 정확히 일치합니다.")
@@ -214,14 +134,13 @@ def verify_and_add_dialog(record_data):
                 f"세금계산서 실물과 맞다면 하단 버튼을 눌러 그대로 전표를 발행하세요."
             )
     else:
-        st.markdown(f"""
-        <div style="background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin: 10px 0;">
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0;">
-                <span style="font-weight: 700; color: #0F172A; font-size: 1.1rem;">총 결제금액</span>
-                <span style="font-weight: 800; font-size: 1.35rem; color: #1E3A8A;">{total_val:,} 원</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        other_card_html = f"""<div style="background-color: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin: 10px 0;">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0;">
+    <span style="font-weight: 700; color: #0F172A; font-size: 1.1rem;">총 결제금액</span>
+    <span style="font-weight: 800; font-size: 1.35rem; color: #1E3A8A;">{total_val:,} 원</span>
+</div>
+</div>"""
+        st.markdown(other_card_html, unsafe_allow_html=True)
         st.info(f"💳 **{evidence}** 증빙으로 총 **{total_val:,}원**이 전표에 반영됩니다.")
     
     st.divider()
@@ -229,22 +148,23 @@ def verify_and_add_dialog(record_data):
     col_btn1, col_btn2 = st.columns([2, 1])
     with col_btn1:
         if st.button("🚀 최종 확인 - 전표 입력 및 장부 추가 (Enter)", type="primary", use_container_width=True, key="btn_confirm_add"):
-            insert_record(record_data)
+            st.session_state.records.append(record_data)
             st.session_state.form_id += 1  # 입력창 자동 초기화
-            st.toast(f"✅ [{record_data['결제처(어디서)']}] {total_val:,}원 전표가 장부 DB에 저장되었습니다!", icon="📒")
+            place_name = record_data.get('결제처/거래처(어디서)', record_data.get('결제처(어디서)', ''))
+            st.toast(f"✅ [{place_name}] {total_val:,}원 전표가 장부에 추가되었습니다!", icon="📒")
             st.rerun()
     with col_btn2:
         if st.button("✏️ 수정하기 (닫기)", use_container_width=True):
             st.rerun()
 
 st.title("📒 간편 장부 입력기")
-st.caption("육하원칙(언제·어디서·누구와·왜·무엇을·얼마에) 질문에 답하면 회계사무소용 데이터로 자동 변환됩니다. (데이터는 실시간 영구 보존됩니다)")
+st.caption("육하원칙(언제·돈의 흐름·증빙·어디서·무엇을·왜·누구와·얼마에)에 맞게 입력하면 회계사무소용 데이터로 자동 변환됩니다.")
 
 # 4. 육하원칙 UI 구성 (상단 기본 정보)
 col_head1, col_head2 = st.columns([4, 1])
 with col_head1:
     st.subheader("1️⃣ 거래 기본 정보 입력")
-    st.caption("거래 일자, 결제처, 동반자, 목적, 증빙 종류를 먼저 선택해 주세요.")
+    st.caption("거래 일자, 돈의 흐름, 증빙 종류, 거래처, 거래 항목, 사유, 대상을 입력해 주세요.")
 with col_head2:
     if st.button("🔄 입력창 비우기", help="현재 입력 중인 내용을 초기화합니다."):
         st.session_state.form_id += 1
@@ -254,21 +174,47 @@ col1, col2 = st.columns(2)
 
 with col1:
     date = st.date_input("🗓️ 언제 했는가? (발생일자)", key=f"date_{fid}")
-    transaction_type = st.radio("🔄 돈의 흐름은? (거래유형)", ["현금지출", "현금수입", "외상구매", "외상판매"], horizontal=True, key=f"tt_{fid}")
-    place = st.text_input("📍 어디서 했는가? (결제처/가맹점)", placeholder="예: 애슐리퀸즈, 쿠팡, 삼정주유소", key=f"place_{fid}")
-    target = st.text_input("👥 누구와/누구를 위해 했는가? (동반자/대상)", placeholder="예: 개발팀 직원들(복리후생), (주)한국상사 김부장(접대), 대표 본인", key=f"target_{fid}")
+    
+    # 돈의 흐름을 드롭박스(selectbox)로 제공하고 '비용미지급' 추가
+    tx_options = ["현금지출", "현금수입", "외상구매", "비용미지급 (청구되었으나 미지급)", "외상판매"]
+    transaction_type = st.selectbox("🔄 돈의 흐름은? (거래유형)", tx_options, index=0, key=f"tt_{fid}")
+    
+    # 돈의 흐름(수입/판매 vs 지출/구매/비용미지급)에 따라 '발행'과 '수령'을 동적으로 분기
+    is_income = any(term in transaction_type for term in ["수입", "판매"])
+    evidence_label = "🧾 어떤 증빙을 발행했는가? (증빙종류)" if is_income else "🧾 어떤 증빙을 수령했는가? (증빙종류)"
+    
+    evidence_options = ["세금계산서", "신용카드", "현금영수증", "계산서", "간이영수증"]
+    evidence = st.selectbox(evidence_label, evidence_options, index=0, key=f"evidence_{fid}")
+    
+    place = st.text_input("📍 어디서? (결제처 또는 거래처는 어디인가)", placeholder="예: 애슐리퀸즈, (주)대한상사, 쿠팡, 삼정주유소", key=f"place_{fid}")
+    
+    # 세금계산서 또는 계산서 선택 시 사업자등록번호 입력창 조건부 노출
+    if evidence in ["세금계산서", "계산서"]:
+        biz_no = st.text_input(
+            "🏢 거래처 사업자등록번호", 
+            placeholder="예: 123-45-67890 (숫자 10자리 입력)", 
+            help="세금계산서/계산서의 거래처 사업자등록번호 10자리를 입력해 주세요. (하이픈 생략 가능)",
+            key=f"biz_no_{fid}"
+        )
+        if biz_no:
+            digits_count = len(re.sub(r'[^0-9]', '', biz_no))
+            if digits_count == 10:
+                st.caption(f"✅ 사업자번호 서식 확인: `{format_biz_no(biz_no)}`")
+            elif digits_count > 0:
+                st.caption(f"ℹ️ 현재 {digits_count}자리 입력됨 (10자리 권장)")
+    else:
+        biz_no = ""
 
 with col2:
-    reason = st.selectbox(
-        "💡 왜 했는가? (지출/수입 목적)", 
-        ["직원 식대/회식", "거래처 접대/미팅", "사무용품/소모품", "상품매입", "월세/임차료", "급여", "교통/유류비", "이자/수수료", "기타"],
-        key=f"reason_{fid}"
+    what_item = st.selectbox(
+        "📝 무엇을 했는가? (거래 항목/내용)", 
+        ["직원 식대/회식", "거래처 접대/미팅", "사무용품/소모품 구입", "상품 매입", "월세/임차료", "급여 지급", "교통/유류비", "수수료/이자", "기타"],
+        key=f"what_{fid}"
     )
-    detail = st.text_input("📝 무엇을 했는가? (상세 적요)", placeholder="예: 야근 식대 결제, 3분기 프로젝트 협의 미팅", key=f"detail_{fid}")
-    # 증빙종류의 기본값(디폴트)을 언제나 '세금계산서'로 설정
-    evidence_options = ["세금계산서", "신용카드", "현금영수증", "계산서", "간이영수증"]
-    evidence = st.selectbox("🧾 증빙 종류는? (필수 선택)", evidence_options, index=0, key=f"evidence_{fid}")
+    why_reason = st.text_input("💡 왜 했는가? (지출 목적/사유)", placeholder="예: 프로젝트 마감 회식, 신규 계약 협의, 사무실 비품 보충", key=f"why_{fid}")
+    target = st.text_input("👥 누가 / 누구와 또는 누구를 위해 했는가? (동반자/대상)", placeholder="예: 개발팀 직원들(복리후생), (주)한국상사 김부장(접대), 대표 본인", key=f"target_{fid}")
 
+# 실선 구분선 삽입
 st.divider()
 
 # 5. 동적 금액 입력란 (세금계산서 분기 로직 및 우측 정렬)
@@ -332,32 +278,33 @@ else:
 st.markdown("<br>", unsafe_allow_html=True)
 if st.button("🔍 전표 금액 확인 및 검증하기 (Enter)", type="primary", use_container_width=True, key=f"btn_verify_{fid}"):
     if not place:
-        st.warning("⚠️ 결제처(어디서)를 먼저 입력해 주세요.")
+        st.warning("⚠️ 결제처 또는 거래처를 먼저 입력해 주세요.")
     elif total_val <= 0:
         st.warning("⚠️ 금액을 0원 이상 입력해 주세요.")
     else:
         record_to_verify = {
             "발생일자": date.strftime("%Y-%m-%d"),
             "거래유형": transaction_type,
-            "결제처(어디서)": place,
-            "대상_동반자(누구와)": target if target else "해당 없음(단독/일반)",
-            "목적_분류(왜)": reason,
-            "적요_상세(무엇을)": detail,
-            "증빙종류(어떻게)": evidence,
+            "결제처/거래처(어디서)": place,
+            "사업자등록번호": format_biz_no(biz_no),
+            "대상_동반자(누가/누구와/위해)": target if target else "해당 없음(단독/일반)",
+            "거래항목(무엇을)": what_item,
+            "목적_사유(왜)": why_reason if why_reason else "일반 업무",
+            "증빙종류(수령/발행)": evidence,
             "금액_공급가(원)": supply_val,
             "금액_부가세(원)": vat_val,
             "총금액(원)": total_val
         }
+        # 모달 팝업 창 호출
         verify_and_add_dialog(record_to_verify)
 
 st.divider()
 
-# 7. Pandas 데이터프레임 시각화 및 내보내기 (DB 기반)
-st.subheader("📋 입력된 장부 데이터 목록")
-
-df = load_records_df()
-
-if not df.empty:
+# 7. Pandas 데이터프레임 시각화 및 CSV 내보내기
+st.subheader("📋 입력된 데이터 목록 및 내보내기")
+if st.session_state.records:
+    df = pd.DataFrame(st.session_state.records)
+    
     # 누적 통계 요약 카드 (천단위 구분기호 적용)
     total_sum = df["총금액(원)"].sum()
     total_supply = df["금액_공급가(원)"].sum()
@@ -370,12 +317,9 @@ if not df.empty:
     m_col3.metric("누적 부가가치세", f"{total_vat:,} 원")
     m_col4.metric("총 누적 금액", f"{total_sum:,} 원")
     
-    # 표시용 데이터프레임
-    display_df = df.drop(columns=["번호", "등록일시"])
-    
     # 표 내 모든 금액 컬럼에 천단위 구분기호(콤마) 서식 적용
     st.dataframe(
-        display_df,
+        df,
         column_config={
             "발생일자": st.column_config.DateColumn("발생일자", format="YYYY-MM-DD"),
             "금액_공급가(원)": st.column_config.NumberColumn("공급가액(원)", format="%,d 원"),
@@ -388,13 +332,13 @@ if not df.empty:
     today_str = datetime.now().strftime('%Y%m%d')
     
     # 다운로드 및 초기화 버튼 영역
-    col_dl1, col_dl2, col_dl3 = st.columns([2, 2, 1])
+    col_dl1, col_dl2 = st.columns([3, 1])
     
     with col_dl1:
         # 한글 엑셀 및 세무 프로그램 완벽 호환 CP949 인코딩 CSV
-        csv_cp949_bytes = display_df.to_csv(index=False).encode('cp949', errors='replace')
+        csv_cp949_bytes = df.to_csv(index=False).encode('cp949', errors='replace')
         st.download_button(
-            label="📥 회계사무소용 CSV 다운로드",
+            label="📥 회계사무소 전송용 CSV 다운로드",
             data=csv_cp949_bytes,
             file_name=f"간편장부_{today_str}.csv",
             mime="text/csv",
@@ -403,25 +347,9 @@ if not df.empty:
         )
         
     with col_dl2:
-        # 엑셀(.xlsx) 파일 생성
-        excel_buffer = io.BytesIO()
-        with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
-            display_df.to_excel(writer, index=False, sheet_name="간편장부")
-        excel_data = excel_buffer.getvalue()
-        
-        st.download_button(
-            label="📊 엑셀(.xlsx) 파일 다운로드",
-            data=excel_data,
-            file_name=f"간편장부_{today_str}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True
-        )
-        
-    with col_dl3:
         if st.button("🗑️ 장부 전체 초기화", use_container_width=True):
-            clear_all_records_db()
+            st.session_state.records = []
             st.session_state.form_id += 1
-            st.toast("🗑️ 장부 데이터가 모두 초기화되었습니다.")
             st.rerun()
 else:
-    st.info("아직 등록된 거래 내역이 없습니다. 상단에서 거래를 입력하고 확인 버튼을 눌러보세요.")
+    st.info("아직 입력된 거래가 없습니다. 상단에서 거래를 입력하고 추가해 보세요.")
