@@ -158,19 +158,6 @@ div[data-testid="stDialog"] button[kind="primary"]:hover {
     background-color: #15803D !important;
     border-color: #15803D !important;
 }
-
-/* 실시간 금액 피드백 박스 */
-.amount-badge {
-    background-color: #EEF2FF;
-    border: 1px solid #C7D2FE;
-    border-radius: 6px;
-    padding: 6px 12px;
-    font-size: 0.95rem;
-    color: #3730A3;
-    font-weight: 600;
-    margin-top: 4px;
-    display: inline-block;
-}
 </style>
 """, unsafe_allow_html=True)
 
@@ -615,4 +602,343 @@ if evidence == "세금계산서":
             key=f"supply_tax_{fid}"
         )
         if supply_val_raw is not None and supply_val_raw > 0:
-            st.markdown(f"<div class='amount-
+            st.success(f"💵 공급가액: **{supply_val_raw:,} 원**")
+            
+    with amt_col2:
+        default_vat_placeholder = f"예: {int(supply_val_raw * 0.1):,}" if supply_val_raw else "예: 10000"
+        vat_val_raw = st.number_input(
+            "부가가치세 (원)", 
+            min_value=0, 
+            step=100, 
+            value=None, 
+            placeholder=default_vat_placeholder, 
+            help="세금계산서의 부가가치세를 직접 입력하세요.",
+            key=f"vat_tax_{fid}"
+        )
+        if vat_val_raw is not None and vat_val_raw > 0:
+            st.warning(f"🏷️ 부가가치세: **{vat_val_raw:,} 원**")
+    
+    supply_val = supply_val_raw if supply_val_raw is not None else 0
+    vat_val = vat_val_raw if vat_val_raw is not None else 0
+    total_val = supply_val + vat_val
+
+    if supply_val > 0 or vat_val > 0:
+        st.markdown(f"#### 👉 현재 입력 합계 (공급가 + 부가세): `{total_val:,} 원`")
+
+else:
+    st.info(f"💳 **{evidence} 선택됨**: 영수증에 표기된 최종 결제 총액을 입력해 주세요.")
+    supply_val_raw = st.number_input(
+        "총 결제금액 (공급가+부가세 포함)", 
+        min_value=0, 
+        step=1000, 
+        value=None, 
+        placeholder="숫자 입력 후 Enter (예: 50000)",
+        key=f"supply_other_{fid}"
+    )
+    supply_val = supply_val_raw if supply_val_raw is not None else 0
+    vat_val = 0
+    total_val = supply_val
+    if total_val > 0:
+        st.success(f"👉 총 결제 금액: **{total_val:,} 원**")
+
+# 6. 전표 확인 및 추가 트리거 버튼
+st.markdown("<br>", unsafe_allow_html=True)
+if st.button("🔍 전표 금액 확인 및 검증하기 (Enter)", type="primary", use_container_width=True, key=f"btn_verify_{fid}"):
+    if not place:
+        st.warning("⚠️ 결제처 또는 거래처를 먼저 입력해 주세요.")
+    elif total_val <= 0:
+        st.warning("⚠️ 금액을 0원 이상 입력해 주세요.")
+    else:
+        record_to_verify = {
+            "발생일자": date.strftime("%Y-%m-%d"),
+            "거래유형": transaction_type,
+            "결제처/거래처(어디서)": place,
+            "사업자등록번호": format_biz_no(biz_no),
+            "대상_동반자(누가/누구와/위해)": target if target else "해당 없음(단독/일반)",
+            "거래항목(무엇을)": what_item,
+            "목적_사유(왜)": why_reason if why_reason else "일반 업무",
+            "증빙종류(수령/발행)": evidence,
+            "금액_공급가(원)": supply_val,
+            "금액_부가세(원)": vat_val,
+            "총금액(원)": total_val
+        }
+        # 모달 팝업 창 호출
+        verify_and_add_dialog(record_to_verify)
+
+st.divider()
+
+# 7. Pandas 데이터프레임 시각화 및 CSV 내보내기
+st.subheader("📋 입력된 데이터 목록 및 내보내기")
+
+today_str = datetime.now().strftime('%Y%m%d')
+
+if st.session_state.records:
+    df = pd.DataFrame(st.session_state.records)
+    
+    # 1부터 시작하는 '일련번호' 컬럼을 데이터프레임 맨 앞에 추가
+    df.insert(0, "일련번호", range(1, len(df) + 1))
+    
+    # 누적 통계 요약 카드 (천단위 구분기호 적용)
+    total_sum = df["총금액(원)"].sum()
+    total_supply = df["금액_공급가(원)"].sum()
+    total_vat = df["금액_부가세(원)"].sum()
+    total_count = len(df)
+    
+    m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+    m_col1.metric("총 등록 건수", f"{total_count:,} 건")
+    m_col2.metric("누적 공급가액", f"{total_supply:,} 원")
+    m_col3.metric("누적 부가가치세", f"{total_vat:,} 원")
+    m_col4.metric("총 누적 금액", f"{total_sum:,} 원")
+    
+    # 표 내 모든 금액 컬럼에 천단위 구분기호(콤마) 서식 적용 & 기본 0-based 인덱스 숨기기
+    st.dataframe(
+        df,
+        column_config={
+            "일련번호": st.column_config.NumberColumn("일련번호", format="%d"),
+            "발생일자": st.column_config.DateColumn("발생일자", format="YYYY-MM-DD"),
+            "금액_공급가(원)": st.column_config.NumberColumn("공급가액(원)", format="%,d 원"),
+            "금액_부가세(원)": st.column_config.NumberColumn("부가가치세(원)", format="%,d 원"),
+            "총금액(원)": st.column_config.NumberColumn("총금액(원)", format="%,d 원"),
+        },
+        hide_index=True,
+        use_container_width=True
+    )
+    
+    # 전표 개별 수정 및 삭제 관리 도구
+    with st.expander("✏️ 특정 번호 전표 불러와서 수정 및 삭제 관리", expanded=True):
+        st.caption("수정하거나 삭제할 전표를 선택한 후 아래 버튼을 누르세요. 수정 버튼을 누르면 상세 수정 창이 열립니다.")
+        record_options = [
+            f"{i+1}번: [{r.get('결제처/거래처(어디서)', r.get('결제처(어디서)', ''))}] {r.get('총금액(원)', 0):,}원 ({r.get('거래항목(무엇을)', '')} / {r.get('발생일자', '')})"
+            for i, r in enumerate(st.session_state.records)
+        ]
+        selected_rec_label = st.selectbox("대상 전표 선택", record_options, key="select_manage_record")
+        target_idx = int(selected_rec_label.split("번:")[0]) - 1
+        
+        m_col_btn1, m_col_btn2 = st.columns([1, 1])
+        with m_col_btn1:
+            if st.button("✏️ 선택한 전표 불러와서 수정하기", type="primary", use_container_width=True, key="btn_open_edit_modal"):
+                edit_record_dialog(target_idx)
+        with m_col_btn2:
+            if st.button("🗑️ 선택한 전표 삭제하기", use_container_width=True, key="btn_delete_selected_record"):
+                deleted_item = st.session_state.records.pop(target_idx)
+                st.toast(f"✅ {target_idx + 1}번 전표가 삭제되었습니다.", icon="🗑️")
+                st.rerun()
+
+    # --- [다운로드 바로 위] C:\document\jsconsulting 폴더 자동 저장 및 불러와서 수정하기 ---
+    st.markdown("---")
+    st.markdown("#### 📁 클라이언트 PC (`C:\\document\\jsconsulting`) 데이터 저장 및 불러와서 수정")
+    st.caption("컴퓨터의 `C:\\document\\jsconsulting` 폴더에 데이터를 안전하게 저장하고, 언제든 다시 불러와서 수정하거나 이어서 입력할 수 있습니다.")
+    
+    col_local_save, col_local_load = st.columns(2)
+    
+    with col_local_save:
+        st.markdown("##### 💾 1. C:\\document\\jsconsulting 폴더에 바로 저장")
+        default_file_name = f"회계자료_{today_str}.csv"
+        save_file_input = st.text_input(
+            "저장 파일명", 
+            value=default_file_name, 
+            help="C:\\document\\jsconsulting 폴더에 저장될 CSV 파일 이름을 지정하세요.",
+            key="save_local_file_input"
+        )
+        if st.button("💾 C:\\document\\jsconsulting 폴더에 데이터 저장하기", use_container_width=True, type="secondary"):
+            success, res_path = save_to_local_doc(df, save_file_input)
+            if success:
+                st.success(f"✅ 저장 완료! `{res_path}` 파일에 안전하게 보관되었습니다.")
+            else:
+                st.error(f"❌ 저장 실패: {res_path}")
+                
+    with col_local_load:
+        st.markdown("##### 📂 2. C:\\document\\jsconsulting에서 저장된 파일 불러오기")
+        saved_files = get_local_saved_files()
+        if saved_files:
+            selected_load_file = st.selectbox("불러올 파일 선택", saved_files, key="select_load_file_existing")
+            load_mode = st.radio(
+                "불러오기 방식", 
+                ["현재 장부에 덮어쓰기 (새로 불러오기)", "현재 장부 뒤에 이어붙이기 (병합)"], 
+                horizontal=True, 
+                key="load_mode_choice"
+            )
+            
+            # 기간 선택 옵션
+            period_choice_exist = st.radio(
+                "🗓️ 불러올 거래 기간",
+                ["전체 기간 불러오기", "특정 기간만 선택하여 불러오기"],
+                horizontal=True,
+                key="period_choice_exist"
+            )
+            filter_start_e, filter_end_e = None, None
+            if period_choice_exist == "특정 기간만 선택하여 불러오기":
+                today = datetime.now().date()
+                first_day = datetime(today.year, today.month, 1).date()
+                range_e = st.date_input(
+                    "조회 기간 (시작일 ~ 종료일)",
+                    value=(first_day, today),
+                    key="date_range_exist"
+                )
+                if isinstance(range_e, (list, tuple)) and len(range_e) == 2:
+                    filter_start_e, filter_end_e = range_e
+                elif isinstance(range_e, (list, tuple)) and len(range_e) == 1:
+                    filter_start_e, filter_end_e = range_e[0], range_e[0]
+                    
+            if st.button("📥 선택한 파일 불러와서 수정/작업하기", use_container_width=True):
+                target_filepath = os.path.join(LOCAL_DOC_DIR, selected_load_file)
+                success, loaded_records = load_csv_to_records(target_filepath, filter_start_e, filter_end_e)
+                if success:
+                    if len(loaded_records) == 0:
+                        st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
+                    else:
+                        if "덮어쓰기" in load_mode:
+                            st.session_state.records = loaded_records
+                        else:
+                            st.session_state.records.extend(loaded_records)
+                        period_msg = f" ({filter_start_e} ~ {filter_end_e})" if filter_start_e else ""
+                        st.toast(f"✅ [{selected_load_file}] {len(loaded_records)}건의 데이터를 불러왔습니다!{period_msg}", icon="📂")
+                        st.rerun()
+                else:
+                    st.error(f"❌ 파일 불러오기 오류: {loaded_records}")
+        else:
+            st.info(f"ℹ️ 아직 `{LOCAL_DOC_DIR}` 폴더에 저장된 파일이 없습니다. 왼쪽에서 먼저 저장해 보세요.")
+
+    # 외부 CSV 파일 직접 업로드 지원 (웹 클라우드/다른 폴더 지원)
+    with st.expander("📤 내 컴퓨터의 다른 경로에 있는 CSV 파일 직접 업로드하여 불러오기"):
+        uploaded_csv = st.file_uploader("CSV 파일 선택", type=["csv"], key="upload_external_csv")
+        
+        period_choice_upload = st.radio(
+            "🗓️ 업로드 파일 거래 기간 필터",
+            ["전체 기간 불러오기", "특정 기간만 선택하여 불러오기"],
+            horizontal=True,
+            key="period_choice_upload"
+        )
+        filter_start_u, filter_end_u = None, None
+        if period_choice_upload == "특정 기간만 선택하여 불러오기":
+            today = datetime.now().date()
+            first_day = datetime(today.year, today.month, 1).date()
+            range_u = st.date_input(
+                "업로드 파일 조회 기간 (시작일 ~ 종료일)",
+                value=(first_day, today),
+                key="date_range_upload"
+            )
+            if isinstance(range_u, (list, tuple)) and len(range_u) == 2:
+                filter_start_u, filter_end_u = range_u
+            elif isinstance(range_u, (list, tuple)) and len(range_u) == 1:
+                filter_start_u, filter_end_u = range_u[0], range_u[0]
+                
+        if uploaded_csv is not None:
+            if st.button("📥 업로드한 파일 장부에 적용하기"):
+                success, loaded_records = load_csv_to_records(uploaded_csv, filter_start_u, filter_end_u)
+                if success:
+                    if len(loaded_records) == 0:
+                        st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
+                    else:
+                        st.session_state.records = loaded_records
+                        period_msg = f" ({filter_start_u} ~ {filter_end_u})" if filter_start_u else ""
+                        st.toast(f"✅ {len(loaded_records)}건의 데이터를 성공적으로 불러왔습니다!{period_msg}", icon="📂")
+                        st.rerun()
+                else:
+                    st.error(f"❌ 파일 파싱 오류: {loaded_records}")
+
+    st.markdown("---")
+    
+    # 다운로드 및 초기화 버튼 영역
+    col_dl1, col_dl2 = st.columns([3, 1])
+    
+    with col_dl1:
+        # 한글 엑셀 및 세무 프로그램 완벽 호환 CP949 인코딩 CSV
+        csv_cp949_bytes = df.to_csv(index=False).encode('cp949', errors='replace')
+        st.download_button(
+            label="📥 회계사무소 전송용 CSV 다운로드",
+            data=csv_cp949_bytes,
+            file_name=f"회계자료_{today_str}.csv",
+            mime="text/csv",
+            type="primary",
+            use_container_width=True
+        )
+        
+    with col_dl2:
+        if st.button("🗑️ 장부 전체 초기화", use_container_width=True):
+            st.session_state.records = []
+            st.session_state.form_id += 1
+            st.rerun()
+
+else:
+    st.info("아직 입력된 거래가 없습니다. 상단에서 거래를 입력하거나, 아래에서 이전에 저장된 파일을 불러와서 수정/작업하세요.")
+    
+    # 데이터가 없을 때도 C:\document\jsconsulting에서 바로 불러오기 지원
+    saved_files = get_local_saved_files()
+    if saved_files:
+        st.markdown("#### 📂 C:\\document\\jsconsulting에 저장된 이전 회계자료 불러오기")
+        col_init_f1, col_init_f2 = st.columns([2, 2])
+        with col_init_f1:
+            selected_init_file = st.selectbox("불러올 파일 선택", saved_files, key="select_load_file_empty")
+        with col_init_f2:
+            period_choice_init = st.radio(
+                "🗓️ 불러올 거래 기간",
+                ["전체 기간", "특정 기간 선택"],
+                horizontal=True,
+                key="period_choice_init"
+            )
+            
+        filter_start_i, filter_end_i = None, None
+        if period_choice_init == "특정 기간 선택":
+            today = datetime.now().date()
+            first_day = datetime(today.year, today.month, 1).date()
+            range_i = st.date_input(
+                "조회 기간 (시작일 ~ 종료일)",
+                value=(first_day, today),
+                key="date_range_init"
+            )
+            if isinstance(range_i, (list, tuple)) and len(range_i) == 2:
+                filter_start_i, filter_end_i = range_i
+            elif isinstance(range_i, (list, tuple)) and len(range_i) == 1:
+                filter_start_i, filter_end_i = range_i[0], range_i[0]
+                
+        if st.button("📥 장부로 불러와서 작업 시작", use_container_width=True, type="primary"):
+            target_filepath = os.path.join(LOCAL_DOC_DIR, selected_init_file)
+            success, loaded_records = load_csv_to_records(target_filepath, filter_start_i, filter_end_i)
+            if success:
+                if len(loaded_records) == 0:
+                    st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
+                else:
+                    st.session_state.records = loaded_records
+                    period_msg = f" ({filter_start_i} ~ {filter_end_i})" if filter_start_i else ""
+                    st.toast(f"✅ [{selected_init_file}] {len(loaded_records)}건을 성공적으로 불러왔습니다!{period_msg}", icon="📂")
+                    st.rerun()
+            else:
+                st.error(f"❌ 불러오기 실패: {loaded_records}")
+                
+    with st.expander("📤 내 컴퓨터의 다른 경로에 있는 CSV 파일 직접 업로드"):
+        uploaded_csv_empty = st.file_uploader("CSV 파일 선택", type=["csv"], key="upload_empty_csv")
+        
+        period_choice_emp_up = st.radio(
+            "🗓️ 거래 기간 필터",
+            ["전체 기간 불러오기", "특정 기간만 선택"],
+            horizontal=True,
+            key="period_choice_emp_up"
+        )
+        filter_start_eu, filter_end_eu = None, None
+        if period_choice_emp_up == "특정 기간만 선택":
+            today = datetime.now().date()
+            first_day = datetime(today.year, today.month, 1).date()
+            range_eu = st.date_input(
+                "업로드 파일 조회 기간 (시작일 ~ 종료일)",
+                value=(first_day, today),
+                key="date_range_empty_up"
+            )
+            if isinstance(range_eu, (list, tuple)) and len(range_eu) == 2:
+                filter_start_eu, filter_end_eu = range_eu
+            elif isinstance(range_eu, (list, tuple)) and len(range_eu) == 1:
+                filter_start_eu, filter_end_eu = range_eu[0], range_eu[0]
+                
+        if uploaded_csv_empty is not None:
+            if st.button("📥 업로드한 파일 장부로 불러오기", key="btn_load_empty_csv"):
+                success, loaded_records = load_csv_to_records(uploaded_csv_empty, filter_start_eu, filter_end_eu)
+                if success:
+                    if len(loaded_records) == 0:
+                        st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
+                    else:
+                        st.session_state.records = loaded_records
+                        period_msg = f" ({filter_start_eu} ~ {filter_end_eu})" if filter_start_eu else ""
+                        st.toast(f"✅ {len(loaded_records)}건을 불러왔습니다!{period_msg}", icon="📂")
+                        st.rerun()
+                else:
+                    st.error(f"❌ 파일 파싱 오류: {loaded_records}")
