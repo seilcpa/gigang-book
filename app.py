@@ -44,6 +44,20 @@ def save_custom_items(items_list):
     except Exception:
         return False
 
+# 금액 문자열/숫자 파싱 헬퍼 함수 (앞자리 0 및 콤마 완벽 처리)
+def parse_amount(val_input):
+    if val_input is None:
+        return 0
+    # 문자열인 경우 콤마, 공백, '원' 제거
+    s = str(val_input).strip().replace(',', '').replace('원', '').replace(' ', '')
+    if not s:
+        return 0
+    try:
+        # 037000 -> 37000 (앞자리 0 자동 제거)
+        return int(float(s))
+    except Exception:
+        return 0
+
 # 사업자등록번호 자동 포맷팅 헬퍼 함수
 def format_biz_no(biz_str):
     if not biz_str:
@@ -481,15 +495,40 @@ def edit_record_dialog(target_idx):
     if new_ev == "세금계산서":
         amt_col1, amt_col2 = st.columns(2)
         with amt_col1:
-            edit_supply = st.number_input("공급가액 (원)", min_value=0, step=1000, value=cur_supply, key=f"edit_sup_{target_idx}")
+            edit_sup_str = st.text_input(
+                "공급가액 (원)", 
+                value=f"{cur_supply:,}" if cur_supply > 0 else "", 
+                placeholder="숫자 입력 (예: 100,000)", 
+                key=f"edit_sup_str_{target_idx}"
+            )
+            edit_supply = parse_amount(edit_sup_str)
+            if edit_supply > 0:
+                st.caption(f"💵 공급가액: `{edit_supply:,} 원`")
         with amt_col2:
-            edit_vat = st.number_input("부가가치세 (원)", min_value=0, step=100, value=cur_vat, key=f"edit_vat_{target_idx}")
+            edit_vat_str = st.text_input(
+                "부가가치세 (원)", 
+                value=f"{cur_vat:,}" if cur_vat > 0 else "", 
+                placeholder="숫자 입력 (예: 10,000)", 
+                key=f"edit_vat_str_{target_idx}"
+            )
+            edit_vat = parse_amount(edit_vat_str)
+            if edit_vat > 0:
+                st.caption(f"🏷️ 부가가치세: `{edit_vat:,} 원`")
         edit_total = edit_supply + edit_vat
         st.markdown(f"👉 **수정 합계금액:** `{edit_total:,} 원`")
     else:
-        edit_total = st.number_input("총 결제금액 (원)", min_value=0, step=1000, value=cur_total if cur_total > 0 else cur_supply, key=f"edit_tot_{target_idx}")
+        init_tot = cur_total if cur_total > 0 else cur_supply
+        edit_tot_str = st.text_input(
+            "총 결제금액 (원)", 
+            value=f"{init_tot:,}" if init_tot > 0 else "", 
+            placeholder="숫자 입력 (예: 50,000)", 
+            key=f"edit_tot_str_{target_idx}"
+        )
+        edit_total = parse_amount(edit_tot_str)
         edit_supply = edit_total
         edit_vat = 0
+        if edit_total > 0:
+            st.markdown(f"👉 **수정 총금액:** `{edit_total:,} 원`")
         
     st.markdown("---")
     col_save_btn, col_cancel_btn = st.columns([2, 1])
@@ -584,7 +623,7 @@ with col2:
 # 실선 구분선 삽입
 st.divider()
 
-# 5. 동적 금액 입력란 (세금계산서 분기 로직 및 우측 정렬)
+# 5. 동적 금액 입력란 (세금계산서 분기 로직 및 금액 파싱)
 st.subheader("2️⃣ 얼마에 했는가? (금액 입력 및 전표 검증)")
 
 if evidence == "세금계산서":
@@ -592,34 +631,28 @@ if evidence == "세금계산서":
     
     amt_col1, amt_col2 = st.columns(2)
     with amt_col1:
-        supply_val_raw = st.number_input(
+        supply_raw_str = st.text_input(
             "공급가액 (원)", 
-            min_value=0, 
-            step=1000, 
-            value=None, 
-            placeholder="숫자 입력 후 Enter (예: 100000)", 
+            placeholder="숫자 입력 (예: 100,000 또는 100000)", 
             help="세금계산서의 공급가액을 입력하세요.",
-            key=f"supply_tax_{fid}"
+            key=f"supply_tax_str_{fid}"
         )
-        if supply_val_raw is not None and supply_val_raw > 0:
-            st.success(f"💵 공급가액: **{supply_val_raw:,} 원**")
+        supply_val = parse_amount(supply_raw_str)
+        if supply_val > 0:
+            st.success(f"💵 공급가액: **{supply_val:,} 원**")
             
     with amt_col2:
-        default_vat_placeholder = f"예: {int(supply_val_raw * 0.1):,}" if supply_val_raw else "예: 10000"
-        vat_val_raw = st.number_input(
+        default_vat_hint = f"예: {int(supply_val * 0.1):,}" if supply_val > 0 else "예: 10,000"
+        vat_raw_str = st.text_input(
             "부가가치세 (원)", 
-            min_value=0, 
-            step=100, 
-            value=None, 
-            placeholder=default_vat_placeholder, 
+            placeholder=default_vat_hint, 
             help="세금계산서의 부가가치세를 직접 입력하세요.",
-            key=f"vat_tax_{fid}"
+            key=f"vat_tax_str_{fid}"
         )
-        if vat_val_raw is not None and vat_val_raw > 0:
-            st.warning(f"🏷️ 부가가치세: **{vat_val_raw:,} 원**")
+        vat_val = parse_amount(vat_raw_str)
+        if vat_val > 0:
+            st.warning(f"🏷️ 부가가치세: **{vat_val:,} 원**")
     
-    supply_val = supply_val_raw if supply_val_raw is not None else 0
-    vat_val = vat_val_raw if vat_val_raw is not None else 0
     total_val = supply_val + vat_val
 
     if supply_val > 0 or vat_val > 0:
@@ -627,17 +660,14 @@ if evidence == "세금계산서":
 
 else:
     st.info(f"💳 **{evidence} 선택됨**: 영수증에 표기된 최종 결제 총액을 입력해 주세요.")
-    supply_val_raw = st.number_input(
+    tot_raw_str = st.text_input(
         "총 결제금액 (공급가+부가세 포함)", 
-        min_value=0, 
-        step=1000, 
-        value=None, 
-        placeholder="숫자 입력 후 Enter (예: 50000)",
-        key=f"supply_other_{fid}"
+        placeholder="숫자 입력 (예: 50,000 또는 50000)",
+        key=f"supply_other_str_{fid}"
     )
-    supply_val = supply_val_raw if supply_val_raw is not None else 0
+    total_val = parse_amount(tot_raw_str)
+    supply_val = total_val
     vat_val = 0
-    total_val = supply_val
     if total_val > 0:
         st.success(f"👉 총 결제 금액: **{total_val:,} 원**")
 
