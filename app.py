@@ -2,6 +2,10 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime
 import re
+import os
+
+# 클라이언트 로컬 저장소 기본 경로
+LOCAL_DOC_DIR = r"C:\document\jsconsulting"
 
 # 사업자등록번호 자동 포맷팅 헬퍼 함수
 def format_biz_no(biz_str):
@@ -11,6 +15,59 @@ def format_biz_no(biz_str):
     if len(digits) == 10:
         return f"{digits[:3]}-{digits[3:5]}-{digits[5:]}"
     return biz_str.strip() if biz_str.strip() else "-"
+
+# C:\document\jsconsulting 폴더 내 저장된 파일 목록 조회
+def get_local_saved_files():
+    if not os.path.exists(LOCAL_DOC_DIR):
+        return []
+    try:
+        files = [f for f in os.listdir(LOCAL_DOC_DIR) if f.lower().endswith('.csv')]
+        files.sort(key=lambda f: os.path.getmtime(os.path.join(LOCAL_DOC_DIR, f)), reverse=True)
+        return files
+    except Exception:
+        return []
+
+# C:\document\jsconsulting 폴더에 CSV 파일 저장
+def save_to_local_doc(df_data, custom_filename=None):
+    try:
+        os.makedirs(LOCAL_DOC_DIR, exist_ok=True)
+        if not custom_filename or not custom_filename.strip():
+            custom_filename = f"회계자료_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        elif not custom_filename.lower().endswith('.csv'):
+            custom_filename = custom_filename.strip() + ".csv"
+        
+        file_path = os.path.join(LOCAL_DOC_DIR, custom_filename)
+        df_data.to_csv(file_path, index=False, encoding='cp949', errors='replace')
+        return True, file_path
+    except Exception as e:
+        return False, str(e)
+
+# CSV 파일로부터 레코드 데이터 복원 (수정/이어서 작성 지원)
+def load_csv_to_records(filepath_or_buffer):
+    try:
+        try:
+            df_in = pd.read_csv(filepath_or_buffer, encoding='cp949')
+        except Exception:
+            if hasattr(filepath_or_buffer, 'seek'):
+                filepath_or_buffer.seek(0)
+            df_in = pd.read_csv(filepath_or_buffer, encoding='utf-8-sig')
+            
+        if '일련번호' in df_in.columns:
+            df_in = df_in.drop(columns=['일련번호'])
+            
+        # NaN 값 처리
+        df_in = df_in.fillna('-')
+        records = df_in.to_dict('records')
+        
+        # 숫자형 필드 타입 보정
+        for r in records:
+            r['금액_공급가(원)'] = int(float(r.get('금액_공급가(원)', 0)))
+            r['금액_부가세(원)'] = int(float(r.get('금액_부가세(원)', 0)))
+            r['총금액(원)'] = int(float(r.get('총금액(원)', 0)))
+            
+        return True, records
+    except Exception as e:
+        return False, str(e)
 
 # 페이지 기본 설정
 st.set_page_config(
@@ -377,6 +434,9 @@ st.divider()
 
 # 7. Pandas 데이터프레임 시각화 및 CSV 내보내기
 st.subheader("📋 입력된 데이터 목록 및 내보내기")
+
+today_str = datetime.now().strftime('%Y%m%d')
+
 if st.session_state.records:
     df = pd.DataFrame(st.session_state.records)
     
@@ -409,7 +469,87 @@ if st.session_state.records:
         use_container_width=True
     )
     
-    today_str = datetime.now().strftime('%Y%m%d')
+    # 전표 개별 삭제/수정 관리 도구
+    with st.expander("✂️ 특정 번호 전표 삭제/관리"):
+        del_col1, del_col2 = st.columns([3, 1])
+        with del_col1:
+            record_options = [
+                f"{i+1}번: [{r.get('결제처/거래처(어디서)', r.get('결제처(어디서)', ''))}] {r.get('총금액(원)', 0):,}원 ({r.get('거래항목(무엇을)', '')})"
+                for i, r in enumerate(st.session_state.records)
+            ]
+            selected_del_label = st.selectbox("삭제할 전표 선택", record_options, key="select_del_record")
+        with del_col2:
+            st.write("")
+            st.write("")
+            if st.button("🗑️ 선택 전표 삭제", use_container_width=True):
+                target_idx = int(selected_del_label.split("번:")[0]) - 1
+                deleted_item = st.session_state.records.pop(target_idx)
+                st.toast(f"✅ {target_idx + 1}번 전표가 삭제되었습니다.", icon="🗑️")
+                st.rerun()
+
+    # --- [다운로드 바로 위] C:\document\jsconsulting 폴더 자동 저장 및 불러와서 수정하기 ---
+    st.markdown("---")
+    st.markdown("#### 📁 클라이언트 PC (`C:\\document\\jsconsulting`) 데이터 저장 및 불러와서 수정")
+    st.caption("컴퓨터의 `C:\\document\\jsconsulting` 폴더에 데이터를 안전하게 저장하고, 언제든 다시 불러와서 수정하거나 이어서 입력할 수 있습니다.")
+    
+    col_local_save, col_local_load = st.columns(2)
+    
+    with col_local_save:
+        st.markdown("##### 💾 1. C:\\document\\jsconsulting 폴더에 바로 저장")
+        default_file_name = f"회계자료_{today_str}.csv"
+        save_file_input = st.text_input(
+            "저장 파일명", 
+            value=default_file_name, 
+            help="C:\\document\\jsconsulting 폴더에 저장될 CSV 파일 이름을 지정하세요.",
+            key="save_local_file_input"
+        )
+        if st.button("💾 C:\\document\\jsconsulting 폴더에 데이터 저장하기", use_container_width=True, type="secondary"):
+            success, res_path = save_to_local_doc(df, save_file_input)
+            if success:
+                st.success(f"✅ 저장 완료! `{res_path}` 파일에 안전하게 보관되었습니다.")
+            else:
+                st.error(f"❌ 저장 실패: {res_path}")
+                
+    with col_local_load:
+        st.markdown("##### 📂 2. C:\\document\\jsconsulting에서 저장된 파일 불러오기")
+        saved_files = get_local_saved_files()
+        if saved_files:
+            selected_load_file = st.selectbox("불러올 파일 선택", saved_files, key="select_load_file_existing")
+            load_mode = st.radio(
+                "불러오기 방식", 
+                ["현재 장부에 덮어쓰기 (새로 불러오기)", "현재 장부 뒤에 이어붙이기 (병합)"], 
+                horizontal=True, 
+                key="load_mode_choice"
+            )
+            if st.button("📥 선택한 파일 불러와서 수정/작업하기", use_container_width=True):
+                target_filepath = os.path.join(LOCAL_DOC_DIR, selected_load_file)
+                success, loaded_records = load_csv_to_records(target_filepath)
+                if success:
+                    if "덮어쓰기" in load_mode:
+                        st.session_state.records = loaded_records
+                    else:
+                        st.session_state.records.extend(loaded_records)
+                    st.toast(f"✅ [{selected_load_file}] {len(loaded_records)}건의 데이터를 불러왔습니다!", icon="📂")
+                    st.rerun()
+                else:
+                    st.error(f"❌ 파일 불러오기 오류: {loaded_records}")
+        else:
+            st.info(f"ℹ️ 아직 `{LOCAL_DOC_DIR}` 폴더에 저장된 파일이 없습니다. 왼쪽에서 먼저 저장해 보세요.")
+
+    # 외부 CSV 파일 직접 업로드 지원 (웹 클라우드/다른 폴더 지원)
+    with st.expander("📤 내 컴퓨터의 다른 경로에 있는 CSV 파일 직접 업로드하여 불러오기"):
+        uploaded_csv = st.file_uploader("CSV 파일 선택", type=["csv"], key="upload_external_csv")
+        if uploaded_csv is not None:
+            if st.button("📥 업로드한 파일 장부에 적용하기"):
+                success, loaded_records = load_csv_to_records(uploaded_csv)
+                if success:
+                    st.session_state.records = loaded_records
+                    st.toast(f"✅ {len(loaded_records)}건의 데이터를 성공적으로 불러왔습니다!", icon="📂")
+                    st.rerun()
+                else:
+                    st.error(f"❌ 파일 파싱 오류: {loaded_records}")
+
+    st.markdown("---")
     
     # 다운로드 및 초기화 버튼 영역
     col_dl1, col_dl2 = st.columns([3, 1])
@@ -431,5 +571,38 @@ if st.session_state.records:
             st.session_state.records = []
             st.session_state.form_id += 1
             st.rerun()
+
 else:
-    st.info("아직 입력된 거래가 없습니다. 상단에서 거래를 입력하고 추가해 보세요.")
+    st.info("아직 입력된 거래가 없습니다. 상단에서 거래를 입력하거나, 아래에서 이전에 저장된 파일을 불러와서 수정/작업하세요.")
+    
+    # 데이터가 없을 때도 C:\document\jsconsulting에서 바로 불러오기 지원
+    saved_files = get_local_saved_files()
+    if saved_files:
+        st.markdown("#### 📂 C:\\document\\jsconsulting에 저장된 이전 회계자료 불러오기")
+        col_init_f1, col_init_f2 = st.columns([3, 1])
+        with col_init_f1:
+            selected_init_file = st.selectbox("불러올 파일 선택", saved_files, key="select_load_file_empty")
+        with col_init_f2:
+            st.write("")
+            st.write("")
+            if st.button("📥 장부로 불러와서 작업 시작", use_container_width=True, type="primary"):
+                target_filepath = os.path.join(LOCAL_DOC_DIR, selected_init_file)
+                success, loaded_records = load_csv_to_records(target_filepath)
+                if success:
+                    st.session_state.records = loaded_records
+                    st.toast(f"✅ [{selected_init_file}] {len(loaded_records)}건을 성공적으로 불러왔습니다!", icon="📂")
+                    st.rerun()
+                else:
+                    st.error(f"❌ 불러오기 실패: {loaded_records}")
+                    
+    with st.expander("📤 내 컴퓨터의 다른 경로에 있는 CSV 파일 직접 업로드"):
+        uploaded_csv_empty = st.file_uploader("CSV 파일 선택", type=["csv"], key="upload_empty_csv")
+        if uploaded_csv_empty is not None:
+            if st.button("📥 업로드한 파일 장부로 불러오기", key="btn_load_empty_csv"):
+                success, loaded_records = load_csv_to_records(uploaded_csv_empty)
+                if success:
+                    st.session_state.records = loaded_records
+                    st.toast(f"✅ {len(loaded_records)}건을 불러왔습니다!", icon="📂")
+                    st.rerun()
+                else:
+                    st.error(f"❌ 파일 파싱 오류: {loaded_records}")
