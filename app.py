@@ -21,6 +21,22 @@ DEFAULT_ITEMS = [
     "기타"
 ]
 
+# 항목 목록에서 '기타'를 항상 맨 끝(마지막 순번)으로 유지하는 정렬 헬퍼 함수
+def reorder_items_with_etc_last(items_list):
+    cleaned = []
+    has_etc = False
+    for it in items_list:
+        name = str(it).strip()
+        if not name:
+            continue
+        if name == "기타":
+            has_etc = True
+        elif name not in cleaned:
+            cleaned.append(name)
+    if has_etc:
+        cleaned.append("기타")
+    return cleaned
+
 # 별도 테이블(CSV)에서 거래 항목 불러오기
 def load_custom_items():
     if os.path.exists(ITEMS_CONFIG_FILE):
@@ -29,7 +45,7 @@ def load_custom_items():
             if '거래항목' in df_items.columns:
                 loaded = [str(x).strip() for x in df_items['거래항목'].dropna().tolist() if str(x).strip()]
                 if loaded:
-                    return loaded
+                    return reorder_items_with_etc_last(loaded)
         except Exception:
             pass
     return DEFAULT_ITEMS.copy()
@@ -38,7 +54,8 @@ def load_custom_items():
 def save_custom_items(items_list):
     try:
         os.makedirs(LOCAL_DOC_DIR, exist_ok=True)
-        df_items = pd.DataFrame({'거래항목': items_list})
+        ordered_list = reorder_items_with_etc_last(items_list)
+        df_items = pd.DataFrame({'거래항목': ordered_list})
         df_items.to_csv(ITEMS_CONFIG_FILE, index=False, encoding='cp949', errors='replace')
         return True
     except Exception:
@@ -233,8 +250,9 @@ def manage_items_dialog():
                 st.warning("⚠️ 이미 등록되어 있는 항목입니다.")
             else:
                 st.session_state.custom_items.append(item_clean)
+                st.session_state.custom_items = reorder_items_with_etc_last(st.session_state.custom_items)
                 save_custom_items(st.session_state.custom_items)
-                st.toast(f"✅ '{item_clean}' 항목이 추가되었습니다!", icon="➕")
+                st.toast(f"✅ '{item_clean}' 항목이 추가되었습니다! ('기타'는 맨 마지막으로 자동 유지됩니다)", icon="➕")
                 st.rerun()
                 
     st.divider()
@@ -252,6 +270,7 @@ def manage_items_dialog():
                 st.warning("⚠️ 최소 1개 이상의 항목은 유지되어야 합니다.")
             else:
                 st.session_state.custom_items.remove(delete_target)
+                st.session_state.custom_items = reorder_items_with_etc_last(st.session_state.custom_items)
                 save_custom_items(st.session_state.custom_items)
                 st.toast(f"✅ '{delete_target}' 항목이 삭제되었습니다.", icon="🗑️")
                 st.rerun()
@@ -478,8 +497,9 @@ def edit_record_dialog(target_idx):
         what_options = st.session_state.custom_items.copy()
         cur_what = rec.get('거래항목(무엇을)', '기타')
         if cur_what not in what_options:
-            what_options.insert(0, cur_what)
-        what_idx = what_options.index(cur_what)
+            what_options.append(cur_what)
+        what_options = reorder_items_with_etc_last(what_options)
+        what_idx = what_options.index(cur_what) if cur_what in what_options else 0
         new_what = st.selectbox("📝 거래항목", what_options, index=what_idx, key=f"edit_what_{target_idx}")
         
         new_why = st.text_input("💡 목적/사유", value=rec.get('목적_사유(왜)', ''), key=f"edit_why_{target_idx}")
@@ -542,433 +562,4 @@ def edit_record_dialog(target_idx):
                 "대상_동반자(누가/누구와/위해)": new_target if new_target else "해당 없음(단독/일반)",
                 "거래항목(무엇을)": new_what,
                 "목적_사유(왜)": new_why if new_why else "일반 업무",
-                "증빙종류(수령/발행)": new_ev,
-                "금액_공급가(원)": edit_supply,
-                "금액_부가세(원)": edit_vat,
-                "총금액(원)": edit_total
-            }
-            st.session_state.records[target_idx] = updated_record
-            st.toast(f"✅ {target_idx + 1}번 전표가 성공적으로 수정되었습니다!", icon="✏️")
-            st.rerun()
-            
-    with col_cancel_btn:
-        if st.button("닫기", use_container_width=True, key=f"btn_cancel_edit_{target_idx}"):
-            st.rerun()
-
-st.title("📒 회계자료 입력기")
-st.caption("질문(언제·돈의 흐름·증빙·어디서·무엇을·왜·누구와·얼마에)에 맞게 입력하면 회계사무소용 데이터로 자동 변환됩니다.")
-
-# 4. 육하원칙 UI 구성 (상단 기본 정보)
-col_head1, col_head2 = st.columns([4, 1])
-with col_head1:
-    st.subheader("1️⃣ 거래 기본 정보 입력")
-    st.caption("거래 일자, 돈의 흐름, 증빙 종류, 거래처, 거래 항목, 사유, 대상을 입력해 주세요.")
-with col_head2:
-    if st.button("🔄 입력창 비우기", help="현재 입력 중인 내용을 초기화합니다."):
-        st.session_state.form_id += 1
-        st.rerun()
-
-col1, col2 = st.columns(2)
-
-with col1:
-    date = st.date_input("🗓️ 언제 했는가? (발생일자)", key=f"date_{fid}")
-    
-    # 돈의 흐름을 드롭박스(selectbox)로 제공하고 '비용미지급' 추가
-    tx_options = ["현금지출", "현금수입", "외상구매", "비용미지급 (청구되었으나 미지급)", "외상판매"]
-    transaction_type = st.selectbox("🔄 돈의 흐름은? (거래유형)", tx_options, index=0, key=f"tt_{fid}")
-    
-    # 돈의 흐름(수입/판매 vs 지출/구매/비용미지급)에 따라 '발행'과 '수령'을 동적으로 분기
-    is_income = any(term in transaction_type for term in ["수입", "판매"])
-    evidence_label = "🧾 어떤 증빙을 발행했는가? (증빙종류)" if is_income else "🧾 어떤 증빙을 수령했는가? (증빙종류)"
-    
-    evidence_options = ["세금계산서", "신용카드", "현금영수증", "계산서", "간이영수증"]
-    evidence = st.selectbox(evidence_label, evidence_options, index=0, key=f"evidence_{fid}")
-    
-    place = st.text_input("📍 어디서? (결제처 또는 거래처는 어디인가)", placeholder="예: 애슐리퀸즈, (주)대한상사, 쿠팡, 삼정주유소", key=f"place_{fid}")
-    
-    # 세금계산서 또는 계산서 선택 시 사업자등록번호 입력창 조건부 노출
-    if evidence in ["세금계산서", "계산서"]:
-        biz_no = st.text_input(
-            "🏢 거래처 사업자등록번호", 
-            placeholder="예: 123-45-67890 (숫자 10자리 입력)", 
-            help="세금계산서/계산서의 거래처 사업자등록번호 10자리를 입력해 주세요. (하이픈 생략 가능)",
-            key=f"biz_no_{fid}"
-        )
-        if biz_no:
-            digits_count = len(re.sub(r'[^0-9]', '', biz_no))
-            if digits_count == 10:
-                st.caption(f"✅ 사업자번호 서식 확인: `{format_biz_no(biz_no)}`")
-            elif digits_count > 0:
-                st.caption(f"ℹ️ 현재 {digits_count}자리 입력됨 (10자리 권장)")
-    else:
-        biz_no = ""
-
-with col2:
-    col_w1, col_w2 = st.columns([3, 1])
-    with col_w1:
-        what_item = st.selectbox(
-            "📝 무엇을 했는가? (거래 항목/내용)", 
-            st.session_state.custom_items,
-            key=f"what_{fid}"
-        )
-    with col_w2:
-        st.write("")
-        st.write("")
-        if st.button("⚙️ 항목 관리", help="거래 항목을 추가/삭제하거나 별도 테이블을 관리합니다.", key=f"btn_manage_item_{fid}"):
-            manage_items_dialog()
-            
-    why_reason = st.text_input("💡 왜 했는가? (지출 목적/사유)", placeholder="예: 프로젝트 마감 회식, 신규 계약 협의, 사무실 비품 보충", key=f"why_{fid}")
-    target = st.text_input("👥 누가 / 누구와 또는 누구를 위해 했는가? (동반자/대상)", placeholder="예: 개발팀 직원들(복리후생), (주)한국상사 김부장(접대), 대표 본인", key=f"target_{fid}")
-
-# 실선 구분선 삽입
-st.divider()
-
-# 5. 동적 금액 입력란 (세금계산서 분기 로직 및 금액 파싱)
-st.subheader("2️⃣ 얼마에 했는가? (금액 입력 및 전표 검증)")
-
-if evidence == "세금계산서":
-    st.info("📋 **세금계산서 선택됨**: 세금계산서 실물에 적힌 공급가액과 부가가치세를 직접 입력하고 확인 버튼을 누르세요.")
-    
-    amt_col1, amt_col2 = st.columns(2)
-    with amt_col1:
-        supply_raw_str = st.text_input(
-            "공급가액 (원)", 
-            placeholder="숫자 입력 (예: 100,000 또는 100000)", 
-            help="세금계산서의 공급가액을 입력하세요.",
-            key=f"supply_tax_str_{fid}"
-        )
-        supply_val = parse_amount(supply_raw_str)
-        if supply_val > 0:
-            st.success(f"💵 공급가액: **{supply_val:,} 원**")
-            
-    with amt_col2:
-        default_vat_hint = f"예: {int(supply_val * 0.1):,}" if supply_val > 0 else "예: 10,000"
-        vat_raw_str = st.text_input(
-            "부가가치세 (원)", 
-            placeholder=default_vat_hint, 
-            help="세금계산서의 부가가치세를 직접 입력하세요.",
-            key=f"vat_tax_str_{fid}"
-        )
-        vat_val = parse_amount(vat_raw_str)
-        if vat_val > 0:
-            st.warning(f"🏷️ 부가가치세: **{vat_val:,} 원**")
-    
-    total_val = supply_val + vat_val
-
-    if supply_val > 0 or vat_val > 0:
-        st.markdown(f"#### 👉 현재 입력 합계 (공급가 + 부가세): `{total_val:,} 원`")
-
-else:
-    st.info(f"💳 **{evidence} 선택됨**: 영수증에 표기된 최종 결제 총액을 입력해 주세요.")
-    tot_raw_str = st.text_input(
-        "총 결제금액 (공급가+부가세 포함)", 
-        placeholder="숫자 입력 (예: 50,000 또는 50000)",
-        key=f"supply_other_str_{fid}"
-    )
-    total_val = parse_amount(tot_raw_str)
-    supply_val = total_val
-    vat_val = 0
-    if total_val > 0:
-        st.success(f"👉 총 결제 금액: **{total_val:,} 원**")
-
-# 6. 전표 확인 및 추가 트리거 버튼
-st.markdown("<br>", unsafe_allow_html=True)
-if st.button("🔍 전표 금액 확인 및 검증하기 (Enter)", type="primary", use_container_width=True, key=f"btn_verify_{fid}"):
-    if not place:
-        st.warning("⚠️ 결제처 또는 거래처를 먼저 입력해 주세요.")
-    elif total_val <= 0:
-        st.warning("⚠️ 금액을 0원 이상 입력해 주세요.")
-    else:
-        record_to_verify = {
-            "발생일자": date.strftime("%Y-%m-%d"),
-            "거래유형": transaction_type,
-            "결제처/거래처(어디서)": place,
-            "사업자등록번호": format_biz_no(biz_no),
-            "대상_동반자(누가/누구와/위해)": target if target else "해당 없음(단독/일반)",
-            "거래항목(무엇을)": what_item,
-            "목적_사유(왜)": why_reason if why_reason else "일반 업무",
-            "증빙종류(수령/발행)": evidence,
-            "금액_공급가(원)": supply_val,
-            "금액_부가세(원)": vat_val,
-            "총금액(원)": total_val
-        }
-        # 모달 팝업 창 호출
-        verify_and_add_dialog(record_to_verify)
-
-st.divider()
-
-# 7. Pandas 데이터프레임 시각화 및 CSV 내보내기
-st.subheader("📋 입력된 데이터 목록 및 내보내기")
-
-today_str = datetime.now().strftime('%Y%m%d')
-
-if st.session_state.records:
-    df = pd.DataFrame(st.session_state.records)
-    
-    # 1부터 시작하는 '일련번호' 컬럼을 데이터프레임 맨 앞에 추가
-    df.insert(0, "일련번호", range(1, len(df) + 1))
-    
-    # 누적 통계 요약 카드 (천단위 구분기호 적용)
-    total_sum = df["총금액(원)"].sum()
-    total_supply = df["금액_공급가(원)"].sum()
-    total_vat = df["금액_부가세(원)"].sum()
-    total_count = len(df)
-    
-    m_col1, m_col2, m_col3, m_col4 = st.columns(4)
-    m_col1.metric("총 등록 건수", f"{total_count:,} 건")
-    m_col2.metric("누적 공급가액", f"{total_supply:,} 원")
-    m_col3.metric("누적 부가가치세", f"{total_vat:,} 원")
-    m_col4.metric("총 누적 금액", f"{total_sum:,} 원")
-    
-    # 표 내 모든 금액 컬럼에 천단위 구분기호(콤마) 서식 적용 & 기본 0-based 인덱스 숨기기
-    st.dataframe(
-        df,
-        column_config={
-            "일련번호": st.column_config.NumberColumn("일련번호", format="%d"),
-            "발생일자": st.column_config.DateColumn("발생일자", format="YYYY-MM-DD"),
-            "금액_공급가(원)": st.column_config.NumberColumn("공급가액(원)", format="%,d 원"),
-            "금액_부가세(원)": st.column_config.NumberColumn("부가가치세(원)", format="%,d 원"),
-            "총금액(원)": st.column_config.NumberColumn("총금액(원)", format="%,d 원"),
-        },
-        hide_index=True,
-        use_container_width=True
-    )
-    
-    # 전표 개별 수정 및 삭제 관리 도구
-    with st.expander("✏️ 특정 번호 전표 불러와서 수정 및 삭제 관리", expanded=True):
-        st.caption("수정하거나 삭제할 전표를 선택한 후 아래 버튼을 누르세요. 수정 버튼을 누르면 상세 수정 창이 열립니다.")
-        record_options = [
-            f"{i+1}번: [{r.get('결제처/거래처(어디서)', r.get('결제처(어디서)', ''))}] {r.get('총금액(원)', 0):,}원 ({r.get('거래항목(무엇을)', '')} / {r.get('발생일자', '')})"
-            for i, r in enumerate(st.session_state.records)
-        ]
-        selected_rec_label = st.selectbox("대상 전표 선택", record_options, key="select_manage_record")
-        target_idx = int(selected_rec_label.split("번:")[0]) - 1
-        
-        m_col_btn1, m_col_btn2 = st.columns([1, 1])
-        with m_col_btn1:
-            if st.button("✏️ 선택한 전표 불러와서 수정하기", type="primary", use_container_width=True, key="btn_open_edit_modal"):
-                edit_record_dialog(target_idx)
-        with m_col_btn2:
-            if st.button("🗑️ 선택한 전표 삭제하기", use_container_width=True, key="btn_delete_selected_record"):
-                deleted_item = st.session_state.records.pop(target_idx)
-                st.toast(f"✅ {target_idx + 1}번 전표가 삭제되었습니다.", icon="🗑️")
-                st.rerun()
-
-    # --- [다운로드 바로 위] C:\document\jsconsulting 폴더 자동 저장 및 불러와서 수정하기 ---
-    st.markdown("---")
-    st.markdown("#### 📁 클라이언트 PC (`C:\\document\\jsconsulting`) 데이터 저장 및 불러와서 수정")
-    st.caption("컴퓨터의 `C:\\document\\jsconsulting` 폴더에 데이터를 안전하게 저장하고, 언제든 다시 불러와서 수정하거나 이어서 입력할 수 있습니다.")
-    
-    col_local_save, col_local_load = st.columns(2)
-    
-    with col_local_save:
-        st.markdown("##### 💾 1. C:\\document\\jsconsulting 폴더에 바로 저장")
-        default_file_name = f"회계자료_{today_str}.csv"
-        save_file_input = st.text_input(
-            "저장 파일명", 
-            value=default_file_name, 
-            help="C:\\document\\jsconsulting 폴더에 저장될 CSV 파일 이름을 지정하세요.",
-            key="save_local_file_input"
-        )
-        if st.button("💾 C:\\document\\jsconsulting 폴더에 데이터 저장하기", use_container_width=True, type="secondary"):
-            success, res_path = save_to_local_doc(df, save_file_input)
-            if success:
-                st.success(f"✅ 저장 완료! `{res_path}` 파일에 안전하게 보관되었습니다.")
-            else:
-                st.error(f"❌ 저장 실패: {res_path}")
-                
-    with col_local_load:
-        st.markdown("##### 📂 2. C:\\document\\jsconsulting에서 저장된 파일 불러오기")
-        saved_files = get_local_saved_files()
-        if saved_files:
-            selected_load_file = st.selectbox("불러올 파일 선택", saved_files, key="select_load_file_existing")
-            load_mode = st.radio(
-                "불러오기 방식", 
-                ["현재 장부에 덮어쓰기 (새로 불러오기)", "현재 장부 뒤에 이어붙이기 (병합)"], 
-                horizontal=True, 
-                key="load_mode_choice"
-            )
-            
-            # 기간 선택 옵션
-            period_choice_exist = st.radio(
-                "🗓️ 불러올 거래 기간",
-                ["전체 기간 불러오기", "특정 기간만 선택하여 불러오기"],
-                horizontal=True,
-                key="period_choice_exist"
-            )
-            filter_start_e, filter_end_e = None, None
-            if period_choice_exist == "특정 기간만 선택하여 불러오기":
-                today = datetime.now().date()
-                first_day = datetime(today.year, today.month, 1).date()
-                range_e = st.date_input(
-                    "조회 기간 (시작일 ~ 종료일)",
-                    value=(first_day, today),
-                    key="date_range_exist"
-                )
-                if isinstance(range_e, (list, tuple)) and len(range_e) == 2:
-                    filter_start_e, filter_end_e = range_e
-                elif isinstance(range_e, (list, tuple)) and len(range_e) == 1:
-                    filter_start_e, filter_end_e = range_e[0], range_e[0]
-                    
-            if st.button("📥 선택한 파일 불러와서 수정/작업하기", use_container_width=True):
-                target_filepath = os.path.join(LOCAL_DOC_DIR, selected_load_file)
-                success, loaded_records = load_csv_to_records(target_filepath, filter_start_e, filter_end_e)
-                if success:
-                    if len(loaded_records) == 0:
-                        st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
-                    else:
-                        if "덮어쓰기" in load_mode:
-                            st.session_state.records = loaded_records
-                        else:
-                            st.session_state.records.extend(loaded_records)
-                        period_msg = f" ({filter_start_e} ~ {filter_end_e})" if filter_start_e else ""
-                        st.toast(f"✅ [{selected_load_file}] {len(loaded_records)}건의 데이터를 불러왔습니다!{period_msg}", icon="📂")
-                        st.rerun()
-                else:
-                    st.error(f"❌ 파일 불러오기 오류: {loaded_records}")
-        else:
-            st.info(f"ℹ️ 아직 `{LOCAL_DOC_DIR}` 폴더에 저장된 파일이 없습니다. 왼쪽에서 먼저 저장해 보세요.")
-
-    # 외부 CSV 파일 직접 업로드 지원 (웹 클라우드/다른 폴더 지원)
-    with st.expander("📤 내 컴퓨터의 다른 경로에 있는 CSV 파일 직접 업로드하여 불러오기"):
-        uploaded_csv = st.file_uploader("CSV 파일 선택", type=["csv"], key="upload_external_csv")
-        
-        period_choice_upload = st.radio(
-            "🗓️ 업로드 파일 거래 기간 필터",
-            ["전체 기간 불러오기", "특정 기간만 선택하여 불러오기"],
-            horizontal=True,
-            key="period_choice_upload"
-        )
-        filter_start_u, filter_end_u = None, None
-        if period_choice_upload == "특정 기간만 선택하여 불러오기":
-            today = datetime.now().date()
-            first_day = datetime(today.year, today.month, 1).date()
-            range_u = st.date_input(
-                "업로드 파일 조회 기간 (시작일 ~ 종료일)",
-                value=(first_day, today),
-                key="date_range_upload"
-            )
-            if isinstance(range_u, (list, tuple)) and len(range_u) == 2:
-                filter_start_u, filter_end_u = range_u
-            elif isinstance(range_u, (list, tuple)) and len(range_u) == 1:
-                filter_start_u, filter_end_u = range_u[0], range_u[0]
-                
-        if uploaded_csv is not None:
-            if st.button("📥 업로드한 파일 장부에 적용하기"):
-                success, loaded_records = load_csv_to_records(uploaded_csv, filter_start_u, filter_end_u)
-                if success:
-                    if len(loaded_records) == 0:
-                        st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
-                    else:
-                        st.session_state.records = loaded_records
-                        period_msg = f" ({filter_start_u} ~ {filter_end_u})" if filter_start_u else ""
-                        st.toast(f"✅ {len(loaded_records)}건의 데이터를 성공적으로 불러왔습니다!{period_msg}", icon="📂")
-                        st.rerun()
-                else:
-                    st.error(f"❌ 파일 파싱 오류: {loaded_records}")
-
-    st.markdown("---")
-    
-    # 다운로드 및 초기화 버튼 영역
-    col_dl1, col_dl2 = st.columns([3, 1])
-    
-    with col_dl1:
-        # 한글 엑셀 및 세무 프로그램 완벽 호환 CP949 인코딩 CSV
-        csv_cp949_bytes = df.to_csv(index=False).encode('cp949', errors='replace')
-        st.download_button(
-            label="📥 회계사무소 전송용 CSV 다운로드",
-            data=csv_cp949_bytes,
-            file_name=f"회계자료_{today_str}.csv",
-            mime="text/csv",
-            type="primary",
-            use_container_width=True
-        )
-        
-    with col_dl2:
-        if st.button("🗑️ 장부 전체 초기화", use_container_width=True):
-            st.session_state.records = []
-            st.session_state.form_id += 1
-            st.rerun()
-
-else:
-    st.info("아직 입력된 거래가 없습니다. 상단에서 거래를 입력하거나, 아래에서 이전에 저장된 파일을 불러와서 수정/작업하세요.")
-    
-    # 데이터가 없을 때도 C:\document\jsconsulting에서 바로 불러오기 지원
-    saved_files = get_local_saved_files()
-    if saved_files:
-        st.markdown("#### 📂 C:\\document\\jsconsulting에 저장된 이전 회계자료 불러오기")
-        col_init_f1, col_init_f2 = st.columns([2, 2])
-        with col_init_f1:
-            selected_init_file = st.selectbox("불러올 파일 선택", saved_files, key="select_load_file_empty")
-        with col_init_f2:
-            period_choice_init = st.radio(
-                "🗓️ 불러올 거래 기간",
-                ["전체 기간", "특정 기간 선택"],
-                horizontal=True,
-                key="period_choice_init"
-            )
-            
-        filter_start_i, filter_end_i = None, None
-        if period_choice_init == "특정 기간 선택":
-            today = datetime.now().date()
-            first_day = datetime(today.year, today.month, 1).date()
-            range_i = st.date_input(
-                "조회 기간 (시작일 ~ 종료일)",
-                value=(first_day, today),
-                key="date_range_init"
-            )
-            if isinstance(range_i, (list, tuple)) and len(range_i) == 2:
-                filter_start_i, filter_end_i = range_i
-            elif isinstance(range_i, (list, tuple)) and len(range_i) == 1:
-                filter_start_i, filter_end_i = range_i[0], range_i[0]
-                
-        if st.button("📥 장부로 불러와서 작업 시작", use_container_width=True, type="primary"):
-            target_filepath = os.path.join(LOCAL_DOC_DIR, selected_init_file)
-            success, loaded_records = load_csv_to_records(target_filepath, filter_start_i, filter_end_i)
-            if success:
-                if len(loaded_records) == 0:
-                    st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
-                else:
-                    st.session_state.records = loaded_records
-                    period_msg = f" ({filter_start_i} ~ {filter_end_i})" if filter_start_i else ""
-                    st.toast(f"✅ [{selected_init_file}] {len(loaded_records)}건을 성공적으로 불러왔습니다!{period_msg}", icon="📂")
-                    st.rerun()
-            else:
-                st.error(f"❌ 불러오기 실패: {loaded_records}")
-                
-    with st.expander("📤 내 컴퓨터의 다른 경로에 있는 CSV 파일 직접 업로드"):
-        uploaded_csv_empty = st.file_uploader("CSV 파일 선택", type=["csv"], key="upload_empty_csv")
-        
-        period_choice_emp_up = st.radio(
-            "🗓️ 거래 기간 필터",
-            ["전체 기간 불러오기", "특정 기간만 선택"],
-            horizontal=True,
-            key="period_choice_emp_up"
-        )
-        filter_start_eu, filter_end_eu = None, None
-        if period_choice_emp_up == "특정 기간만 선택":
-            today = datetime.now().date()
-            first_day = datetime(today.year, today.month, 1).date()
-            range_eu = st.date_input(
-                "업로드 파일 조회 기간 (시작일 ~ 종료일)",
-                value=(first_day, today),
-                key="date_range_empty_up"
-            )
-            if isinstance(range_eu, (list, tuple)) and len(range_eu) == 2:
-                filter_start_eu, filter_end_eu = range_eu
-            elif isinstance(range_eu, (list, tuple)) and len(range_eu) == 1:
-                filter_start_eu, filter_end_eu = range_eu[0], range_eu[0]
-                
-        if uploaded_csv_empty is not None:
-            if st.button("📥 업로드한 파일 장부로 불러오기", key="btn_load_empty_csv"):
-                success, loaded_records = load_csv_to_records(uploaded_csv_empty, filter_start_eu, filter_end_eu)
-                if success:
-                    if len(loaded_records) == 0:
-                        st.warning("⚠️ 선택하신 기간에 해당하는 거래 데이터가 파일에 없습니다.")
-                    else:
-                        st.session_state.records = loaded_records
-                        period_msg = f" ({filter_start_eu} ~ {filter_end_eu})" if filter_start_eu else ""
-                        st.toast(f"✅ {len(loaded_records)}건을 불러왔습니다!{period_msg}", icon="📂")
-                        st.rerun()
-                else:
-                    st.error(f"❌ 파일 파싱 오류: {loaded_records}")
+                "증빙종류(
